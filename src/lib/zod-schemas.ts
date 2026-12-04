@@ -68,3 +68,13 @@ export const settingsSchema = z.object({
   setupComplete: z.boolean().optional(),
   password: z.string().min(6).max(100).optional(),
 });
+
+/** Link or unlink existing documents to exactly one expense or one work log. */
+export const documentLinkSchema = z
+  .object({
+    action: z.enum(["link", "unlink"]),
+    documentIds: z.array(z.uuid()).min(1, "Choose at least one file").max(100),
+    expenseId: z.uuid().optional(),
+    workLogId: z.uuid().optional(),
+  })
+  .refine((value) => Boolean(value.expenseId) !== Boolean(value.workLogId), "Choose one expense or one work log");

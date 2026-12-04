@@ -22,6 +22,7 @@ import { uploadDocuments, filesFromInput } from "@/lib/upload";
 import { CardSkeleton, Spinner } from "@/components/ui/spinner";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DocumentGrid, BulkBar } from "@/components/document-grid";
+import { LinkDocumentsDialog } from "@/components/link-documents-dialog";
 import { isImageDoc, type OrganizeDoc } from "@/lib/document-organize";
 
 type FilterKind = "all" | "unlinked" | "untagged" | "duplicates" | "stage";
@@ -49,6 +50,7 @@ export default function DocumentsPage() {
   const [bulk, setBulk] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [linkMode, setLinkMode] = useState<"link" | "unlink" | null>(null);
   const [preview, setPreview] = useState<Doc | null>(null);
   const [selectedImage, setSelectedImage] = useState<Doc | null>(null);
   const [attachOpen, setAttachOpen] = useState(false);
@@ -539,6 +541,8 @@ export default function DocumentsPage() {
           busy={bulkBusy}
           onCategory={bulkCategory}
           onAddTag={bulkTag}
+          onLink={() => setLinkMode("link")}
+          onUnlink={() => setLinkMode("unlink")}
           onDelete={() => setBulkDeleteOpen(true)}
           onClear={() => setBulk(new Set())}
         />
@@ -618,6 +622,16 @@ export default function DocumentsPage() {
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => pendingDelete && del.mutate(pendingDelete)}
       />
+      {linkMode && (
+        <LinkDocumentsDialog
+          open
+          mode={linkMode}
+          documentIds={[...bulk]}
+          onOpenChange={(next) => { if (!next) setLinkMode(null); }}
+          onDone={() => setBulk(new Set())}
+        />
+      )}
+
       <ConfirmDialog
         open={bulkDeleteOpen}
         title={`Delete ${bulk.size} file${bulk.size === 1 ? "" : "s"}?`}

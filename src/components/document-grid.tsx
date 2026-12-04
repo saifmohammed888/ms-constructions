@@ -98,6 +98,8 @@ export function BulkBar({
   busy,
   onCategory,
   onAddTag,
+  onLink,
+  onUnlink,
   onDelete,
   onClear,
 }: {
@@ -105,6 +107,8 @@ export function BulkBar({
   busy: boolean;
   onCategory: (category: DocCategory) => void;
   onAddTag: (tag: string) => void;
+  onLink: () => void;
+  onUnlink: () => void;
   onDelete: () => void;
   onClear: () => void;
 }) {
@@ -137,6 +141,8 @@ export function BulkBar({
         <input name="tag" aria-label="Tag to add" placeholder="Add tag" maxLength={40} disabled={busy} className="min-h-11 w-32 rounded-lg border px-2 text-sm" />
         <Button type="submit" variant="outline" className="min-h-11" disabled={busy}>Tag</Button>
       </form>
+      <Button type="button" variant="outline" className="min-h-11" onClick={onLink} disabled={busy}>Link to…</Button>
+      <Button type="button" variant="outline" className="min-h-11" onClick={onUnlink} disabled={busy}>Unlink…</Button>
       <Button type="button" variant="destructive" className="min-h-11" onClick={onDelete} disabled={busy}>Delete</Button>
       <Button type="button" variant="ghost" className="min-h-11" onClick={onClear} disabled={busy}>Clear</Button>
     </div>
