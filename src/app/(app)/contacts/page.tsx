@@ -1,135 +1,118 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronsUpDown, MessageCircle, Phone, Plus, Pencil, Trash2 } from "lucide-react";
-import { toast } from "sonner";
+import { useQuery } from "@tanstack/react-query";
+import { Mail, MessageCircle, Phone, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ContactForm } from "@/components/contact-form";
-import { formatInr, formatDate } from "@/lib/format";
-import { CONTACT_ROLES, CONTACT_ROLE_LABELS, type ContactRole } from "@/lib/constants";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { CardSkeleton } from "@/components/ui/spinner";
-import { ConfirmDialog } from "@/components/confirm-dialog";
+import { CardSkeleton, Spinner } from "@/components/ui/spinner";
+import { ClaudeHint } from "@/components/claude-hint";
+import { CONTACT_ROLES, CONTACT_ROLE_LABELS, EXPENSE_CATEGORY_LABELS, type ContactRole, type ExpenseCategory } from "@/lib/constants";
+import { formatDate, formatInr } from "@/lib/format";
 
-type Contact = {
-  id: string;
-  name: string;
-  role: string;
-  phone: string | null;
-  altPhone: string | null;
-  email: string | null;
-  notes: string | null;
-  tags: string[];
-};
+type Contact = { id: string; name: string; company: string | null; role: string; phone: string | null; altPhone: string | null; email: string | null; notes: string | null; tags: string[] };
+type ContactDetail = Contact & { expenses: { id: string; amount: string; date: string; category: string; paymentStatus: string; notes: string | null }[] };
+
+const ROLE_COLORS: Record<string, string> = { architect: "bg-violet-100 text-violet-800", contractor: "bg-orange-100 text-orange-800", labour: "bg-amber-100 text-amber-800", vendor: "bg-sky-100 text-sky-800", govt: "bg-emerald-100 text-emerald-800", other: "bg-stone-100 text-stone-700" };
+const whatsapp = (phone: string) => `https://wa.me/${phone.replace(/\D/g, "").replace(/^(\d{10})$/, "91$1")}`;
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join("");
 
 export default function ContactsPage() {
-  const qc = useQueryClient();
   const [role, setRole] = useState("");
   const [q, setQ] = useState("");
-  const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState<Contact | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<Contact | null>(null);
-  const [sort, setSort] = useState<{ key: "name" | "role"; direction: "asc" | "desc" }>({ key: "name", direction: "asc" });
+  const list = useQuery({ queryKey: ["contacts"], queryFn: async () => {
+    const res = await fetch("/api/contacts");
+    if (!res.ok) throw new Error("Could not load contacts");
+    return (await res.json()) as Contact[];
+  } });
 
-  const list = useQuery({
-    queryKey: ["contacts", role, q],
-    queryFn: () => {
-      const s = new URLSearchParams();
-      if (role) s.set("role", role);
-      if (q) s.set("q", q);
-      return fetch(`/api/contacts?${s}`).then((r) => r.json()) as Promise<Contact[]>;
-    },
-  });
-
-  const del = useMutation({
-    mutationFn: async (id: string) => {
-      await fetch(`/api/contacts/${id}`, { method: "DELETE" });
-    },
-    onSuccess: () => {
-      toast.success("Contact deleted. Expenses stay, payee is cleared.");
-      setPendingDelete(null);
-      qc.invalidateQueries({ queryKey: ["contacts"] });
-    },
-  });
-  const items = useMemo(() => [...(list.data ?? [])].sort((a, b) => { const av = a[sort.key].toLowerCase(); const bv = b[sort.key].toLowerCase(); return (av < bv ? -1 : av > bv ? 1 : 0) * (sort.direction === "asc" ? 1 : -1); }), [list.data, sort]);
-  const toggleSort = (key: "name" | "role") => setSort((s) => ({ key, direction: s.key === key && s.direction === "asc" ? "desc" : "asc" }));
-
-  const whatsappUrl = (phone: string) => `https://wa.me/${phone.replace(/\D/g, "")}`;
+  const items = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return (list.data ?? [])
+      .filter((c) => (!role || c.role === role) && (!needle || [c.name, c.company, c.phone, c.email, c.notes, ...c.tags].some((v) => v?.toLowerCase().includes(needle))))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [list.data, role, q]);
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Contacts</h1>
-          <p className="text-sm text-muted-foreground">Tap call on site. Keep architect, contractor, and vendors here.</p>
-        </div>
-        <Button className="min-h-11" onClick={() => { setEditing(null); setOpen(true); }}>
-          <Plus className="size-4" /> Add contact
-        </Button>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Contacts</h1>
+        <p className="text-sm text-muted-foreground">Architect, contractor, labour and vendors. Tap to call or message.</p>
+      </div>
+      <ClaudeHint example="Add Suresh, vendor for blocks, jelly and M-sand, phone 98450 12345" />
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+        <Input className="min-h-11 bg-white pl-9" placeholder="Search name, company, phone or tag" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search contacts" />
+      </div>
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        <Button size="sm" className="min-h-9 shrink-0" variant={role === "" ? "default" : "outline"} onClick={() => setRole("")}>All</Button>
+        {CONTACT_ROLES.map((r) => <Button key={r} size="sm" className="min-h-9 shrink-0" variant={role === r ? "default" : "outline"} onClick={() => setRole(r)}>{CONTACT_ROLE_LABELS[r]}</Button>)}
       </div>
 
-      <Input className="min-h-11" placeholder="Search name, phone, email" value={q} onChange={(e) => setQ(e.target.value)} />
-      <div className="flex gap-2 overflow-x-auto">
-        <Button size="sm" className="min-h-9" variant={role === "" ? "default" : "outline"} onClick={() => setRole("")}>
-          All
-        </Button>
-        {CONTACT_ROLES.map((r) => (
-          <Button key={r} size="sm" className="min-h-9" variant={role === r ? "default" : "outline"} onClick={() => setRole(r)}>
-            {CONTACT_ROLE_LABELS[r]}
-          </Button>
-        ))}
-      </div>
-
-      {list.isLoading ? (
-        <CardSkeleton rows={4} />
-      ) : (list.data?.length ?? 0) === 0 ? (
-        <div className="rounded-xl border border-dashed p-10 text-center">
-          <p className="font-medium">No contacts yet</p>
-          <Button className="mt-4 min-h-11" onClick={() => setOpen(true)}>
-            Add your first contact
-          </Button>
-        </div>
+      {list.isLoading ? <CardSkeleton rows={4} /> : list.isError ? (
+        <p className="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive" role="alert">Could not load contacts.</p>
+      ) : items.length === 0 ? (
+        <div className="rounded-xl border border-dashed p-10 text-center"><p className="font-medium">{list.data?.length ? "Nobody matches" : "No contacts yet"}</p></div>
       ) : (
-        <div className="overflow-x-auto rounded-2xl border bg-white shadow-sm"><table className="w-full min-w-[760px] text-sm"><thead className="border-b bg-zinc-50 text-left text-xs uppercase tracking-wide text-muted-foreground"><tr><th className="px-4 py-3"><SortButton label="Name" onClick={() => toggleSort("name")} /></th><th className="px-4 py-3"><SortButton label="Role" onClick={() => toggleSort("role")} /></th><th className="px-4 py-3">Phone</th><th className="px-4 py-3">Work / tags</th><th className="w-32 px-4 py-3" /></tr></thead><tbody>{items.map((c) => <tr key={c.id} className="border-b last:border-0 hover:bg-zinc-50"><td className="px-4 py-3"><button className="font-medium hover:underline" onClick={() => setDetail(c.id)}>{c.name}</button></td><td className="px-4 py-3 text-muted-foreground">{CONTACT_ROLE_LABELS[c.role as ContactRole] ?? c.role}</td><td className="px-4 py-3"><div className="flex items-center gap-3">{c.phone ? <><a className="inline-flex items-center gap-1 text-sm underline" href={`tel:${c.phone}`}><Phone className="size-3.5" />{c.phone}</a><a className="inline-flex size-9 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700" href={whatsappUrl(c.phone)} target="_blank" rel="noreferrer" aria-label={`WhatsApp ${c.name}`} title="WhatsApp"><MessageCircle className="size-4" /></a></> : "—"}</div></td><td className="max-w-[280px] px-4 py-3 text-muted-foreground">{c.tags?.length ? c.tags.join(" · ") : c.notes ? <span className="line-clamp-1" title={c.notes}>{c.notes}</span> : "—"}</td><td className="px-4 py-2"><div className="flex justify-end gap-1"><Button variant="ghost" size="icon" aria-label={`Edit ${c.name}`} title={`Edit ${c.name}`} onClick={() => { setEditing(c); setOpen(true); }}><Pencil className="size-4" /></Button><Button variant="ghost" size="icon" aria-label={`Delete ${c.name}`} title={`Delete ${c.name}`} onClick={() => setPendingDelete(c)}><Trash2 className="size-4" /></Button></div></td></tr>)}</tbody></table></div>
+        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {items.map((c) => (
+            <li key={c.id} className="flex flex-col gap-3 rounded-2xl border bg-white p-4 shadow-sm">
+              <button type="button" onClick={() => setDetail(c.id)} className="flex items-center gap-3 text-left">
+                <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-sm font-semibold text-white">{initials(c.name)}</span>
+                <span className="min-w-0">
+                  <span className="block truncate font-semibold">{c.name}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{c.company || c.phone || "—"}</span>
+                </span>
+                <span className={`ml-auto shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${ROLE_COLORS[c.role] ?? ROLE_COLORS.other}`}>{CONTACT_ROLE_LABELS[c.role as ContactRole] ?? c.role}</span>
+              </button>
+              {c.tags.length > 0 && <p className="flex flex-wrap gap-1">{c.tags.map((t) => <span key={t} className="rounded-full bg-secondary px-2 py-0.5 text-[11px]">{t}</span>)}</p>}
+              <div className="mt-auto grid grid-cols-3 gap-2">
+                {c.phone ? <a href={`tel:${c.phone}`} className="inline-flex min-h-10 items-center justify-center gap-1 rounded-lg bg-primary text-sm font-medium text-primary-foreground" aria-label={`Call ${c.name}`}><Phone className="size-4" /> Call</a> : <span />}
+                {c.phone ? <a href={whatsapp(c.phone)} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center justify-center gap-1 rounded-lg bg-emerald-600 text-sm font-medium text-white" aria-label={`WhatsApp ${c.name}`}><MessageCircle className="size-4" /> Chat</a> : <span />}
+                {c.email ? <a href={`mailto:${c.email}`} className="inline-flex min-h-10 items-center justify-center gap-1 rounded-lg border text-sm font-medium" aria-label={`Email ${c.name}`}><Mail className="size-4" /> Mail</a> : <span />}
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
-
-      <ContactForm key={editing?.id ?? "new"} open={open} onOpenChange={setOpen} initial={editing ?? undefined} />
-      <ContactDetail id={detail} onClose={() => setDetail(null)} />
-      <ConfirmDialog open={Boolean(pendingDelete)} title="Delete contact?" body={pendingDelete ? `${pendingDelete.name} will be removed. Existing expenses will remain, but their payee will be cleared.` : ""} pending={del.isPending} onCancel={() => setPendingDelete(null)} onConfirm={() => pendingDelete && del.mutate(pendingDelete.id)} />
+      <ContactDetailDialog id={detail} onClose={() => setDetail(null)} />
     </div>
   );
 }
 
-function SortButton({ label, onClick }: { label: string; onClick: () => void }) { return <button className="inline-flex items-center gap-1" onClick={onClick}>{label}<ChevronsUpDown className="size-3.5" /></button>; }
-
-function ContactDetail({ id, onClose }: { id: string | null; onClose: () => void }) {
-  const q = useQuery({
-    queryKey: ["contact", id],
-    enabled: Boolean(id),
-    queryFn: () => fetch(`/api/contacts/${id}`).then((r) => r.json()),
-  });
+function ContactDetailDialog({ id, onClose }: { id: string | null; onClose: () => void }) {
+  const q = useQuery({ queryKey: ["contact", id], enabled: Boolean(id), queryFn: async () => (await (await fetch(`/api/contacts/${id}`)).json()) as ContactDetail });
   const d = q.data;
+  // Paid is what was spent; due is still owed. Shown apart, never added together.
+  const paid = (d?.expenses ?? []).filter((e) => e.paymentStatus === "paid").reduce((s, e) => s + Number(e.amount), 0);
+  const due = (d?.expenses ?? []).filter((e) => e.paymentStatus === "due").reduce((s, e) => s + Number(e.amount), 0);
   return (
     <Dialog open={Boolean(id)} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{d?.name ?? "Contact"}</DialogTitle>
-        </DialogHeader>
-        {d && (
-          <div className="flex flex-col gap-3 text-sm">
-            <p>{d.notes || "No notes"}</p>
-            {d.phone && <div className="grid grid-cols-2 gap-2"><a className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary text-primary-foreground" href={`tel:${d.phone}`}><Phone className="size-4" />Call</a><a className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-emerald-600 text-white" href={`https://wa.me/${d.phone.replace(/\D/g, "")}`} target="_blank" rel="noreferrer"><MessageCircle className="size-4" />WhatsApp</a></div>}
-            <p className="font-medium">Paid to this person: {formatInr(d.totalPaid ?? 0)}</p>
-            <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto">
-              {(d.expenses ?? []).map((e: { id: string; amount: string; date: string; category: string }) => (
-                <li key={e.id} className="flex justify-between border-b py-1">
-                  <span>{formatDate(e.date)}</span>
-                  <span>{formatInr(e.amount)}</span>
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
+        <DialogHeader><DialogTitle>{d?.name ?? "Contact"}</DialogTitle></DialogHeader>
+        {q.isLoading ? <div className="flex justify-center py-6"><Spinner /></div> : d && (
+          <div className="flex flex-col gap-4 text-sm">
+            <dl className="grid grid-cols-2 gap-2">
+              <div><dt className="text-muted-foreground">Role</dt><dd>{CONTACT_ROLE_LABELS[d.role as ContactRole] ?? d.role}</dd></div>
+              <div><dt className="text-muted-foreground">Company</dt><dd>{d.company || "—"}</dd></div>
+              <div><dt className="text-muted-foreground">Phone</dt><dd>{d.phone || "—"}{d.altPhone ? ` · ${d.altPhone}` : ""}</dd></div>
+              <div><dt className="text-muted-foreground">Email</dt><dd className="truncate">{d.email || "—"}</dd></div>
+            </dl>
+            {d.notes && <p className="whitespace-pre-wrap rounded-xl bg-muted/50 p-3">{d.notes}</p>}
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-xl bg-emerald-50 p-3"><p className="text-xs text-muted-foreground">Paid to them</p><p className="text-lg font-semibold">{formatInr(paid)}</p></div>
+              <div className="rounded-xl bg-amber-50 p-3"><p className="text-xs text-muted-foreground">Still due</p><p className="text-lg font-semibold">{formatInr(due)}</p></div>
+            </div>
+            <ul className="flex flex-col divide-y">
+              {(d.expenses ?? []).map((e) => (
+                <li key={e.id} className="flex justify-between gap-2 py-2">
+                  <span className="min-w-0"><span className="block">{EXPENSE_CATEGORY_LABELS[e.category as ExpenseCategory] ?? e.category}</span><span className="block truncate text-xs text-muted-foreground">{formatDate(e.date)}{e.notes ? ` · ${e.notes}` : ""}</span></span>
+                  <span className={`shrink-0 font-medium ${e.paymentStatus === "due" ? "text-amber-800" : ""}`}>{formatInr(e.amount)}</span>
                 </li>
               ))}
+              {!d.expenses?.length && <li className="py-3 text-muted-foreground">No payments recorded.</li>}
             </ul>
           </div>
         )}

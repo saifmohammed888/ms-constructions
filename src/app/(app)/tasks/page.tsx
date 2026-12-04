@@ -1,139 +1,97 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Eye, Plus, Pencil, Trash2 } from "lucide-react";
-import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
+import { useQuery } from "@tanstack/react-query";
+import { CheckCircle2, Circle, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { Checkbox } from "@/components/ui/checkbox";
-import { TaskForm } from "@/components/task-form";
 import { CardSkeleton } from "@/components/ui/spinner";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { formatDate, todayIso } from "@/lib/format";
-import { ConfirmDialog } from "@/components/confirm-dialog";
+import { ClaudeHint } from "@/components/claude-hint";
+import { addDays, formatDate, todayIso } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
-type Task = {
-  id: string;
-  title: string;
-  dueDate: string | null;
-  goalLabel: string | null;
-  status: string;
-  notes: string | null;
-  gcalEventId: string | null;
-  calendarSyncError: string | null;
-  sortOrder: number;
-  completedAt: string | null;
-  createdAt: string;
-};
+type Task = { id: string; title: string; dueDate: string | null; goalLabel: string | null; status: string; priority: string; notes: string | null; completedAt: string | null; createdAt: string };
+
+const PRIORITY = { urgent: "bg-red-100 text-red-800", high: "bg-orange-100 text-orange-800", normal: "", low: "bg-stone-100 text-stone-600" } as Record<string, string>;
 
 export default function TasksPage() {
-  const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState<Task | null>(null);
-  const [statusView, setStatusView] = useState<"active" | "completed" | "all">("active");
-  const [detail, setDetail] = useState<Task | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<Task | null>(null);
   const [search, setSearch] = useState("");
-  const list = useQuery({
-    queryKey: ["tasks"],
-    queryFn: () => fetch("/api/tasks").then((r) => r.json()) as Promise<Task[]>,
-  });
+  const [showDone, setShowDone] = useState(false);
+  const list = useQuery({ queryKey: ["tasks"], queryFn: async () => {
+    const res = await fetch("/api/tasks");
+    if (!res.ok) throw new Error("Could not load tasks");
+    return (await res.json()) as Task[];
+  } });
 
-  const patch = useMutation({
-    mutationFn: async ({ id, body }: { id: string; body: Record<string, unknown> }) => {
-      const res = await fetch(`/api/tasks/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Update failed");
-      return data as Task;
-    },
-    onSuccess: (row) => {
-      if (row.calendarSyncError) toast.error(row.calendarSyncError);
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
-    },
-  });
-
-  const del = useMutation({
-    mutationFn: async (id: string) => {
-      await fetch(`/api/tasks/${id}`, { method: "DELETE" });
-    },
-    onSuccess: () => {
-      toast.success("Task deleted");
-      setPendingDelete(null);
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
-    },
-  });
-
-  const today = todayIso();
-  const tasks = useMemo(() => (list.data ?? []).filter((task) => {
-    const matchesStatus = statusView === "all" || (statusView === "completed" ? task.status === "done" : task.status !== "done");
+  const groups = useMemo(() => {
+    const today = todayIso();
+    const weekEnd = addDays(today, 7);
     const needle = search.trim().toLowerCase();
-    const matchesSearch = !needle || [task.title, task.goalLabel, task.notes].some((value) => value?.toLowerCase().includes(needle));
-    return matchesStatus && matchesSearch;
-  }).sort((a, b) => {
-    const aDate = a.createdAt || a.dueDate || "";
-    const bDate = b.createdAt || b.dueDate || "";
-    return bDate.localeCompare(aDate);
-  }), [list.data, statusView, search]);
-  const totalTasks = list.data?.length ?? 0;
-  const completedCount = (list.data ?? []).filter((task) => task.status === "done").length;
-  const overdue = tasks.filter((t) => t.status !== "done" && t.dueDate && t.dueDate < today);
+    const tasks = (list.data ?? []).filter((t) => !needle || [t.title, t.goalLabel, t.notes].some((v) => v?.toLowerCase().includes(needle)));
+    const open = tasks.filter((t) => t.status !== "done").sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999"));
+    return {
+      overdue: open.filter((t) => t.dueDate && t.dueDate < today),
+      week: open.filter((t) => t.dueDate && t.dueDate >= today && t.dueDate <= weekEnd),
+      later: open.filter((t) => t.dueDate && t.dueDate > weekEnd),
+      undated: open.filter((t) => !t.dueDate),
+      done: tasks.filter((t) => t.status === "done").sort((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? "")),
+    };
+  }, [list.data, search]);
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Tasks</h1>
-          <p className="text-sm text-muted-foreground">Plan the work. Keep every completed task as part of the project record.</p>
-        </div>
-        <Button className="min-h-11" onClick={() => { setEditing(null); setOpen(true); }}>
-          <Plus className="size-4" /> Add task
-        </Button>
+    <div className="mx-auto flex max-w-3xl flex-col gap-4">
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Tasks</h1>
+        <p className="text-sm text-muted-foreground">What is planned, what is late, and what got done.</p>
       </div>
-
-      <Input className="min-h-11 rounded-xl bg-white" placeholder="Search tasks, goals, or notes" value={search} onChange={(e) => setSearch(e.target.value)} />
-
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        {(["active", "completed", "all"] as const).map((v) => (
-          <button key={v} className={`min-h-9 whitespace-nowrap rounded-lg border px-3 text-sm font-medium capitalize ${statusView === v ? "border-primary bg-primary text-primary-foreground" : "bg-white text-muted-foreground hover:bg-zinc-50"}`} onClick={() => setStatusView(v)}>
-            {v} {v === "completed" ? `(${completedCount})` : v === "all" ? `(${totalTasks})` : ""}
-          </button>
-        ))}
+      <ClaudeHint example="Add a high-priority task: engineer to check column laps before shuttering, due Friday" />
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+        <Input className="min-h-11 bg-white pl-9" placeholder="Search tasks" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search tasks" />
       </div>
-
-      {overdue.length > 0 && (
-        <section className="rounded-xl border border-destructive/40 bg-destructive/5 p-3">
-          <p className="mb-2 text-sm font-medium text-destructive">Overdue</p>
-            <TaskTable items={overdue} overdue onToggle={(t) => patch.mutate({ id: t.id, body: { status: t.status === "done" ? "todo" : "done" } })} onView={setDetail} onEdit={(t) => { setEditing(t); setOpen(true); }} onDelete={setPendingDelete} />
-        </section>
-      )}
-
-      {list.isLoading ? (
-        <CardSkeleton rows={4} />
-      ) : tasks.length === 0 ? (
-        <div className="rounded-xl border border-dashed p-10 text-center">
-          <p className="font-medium">{search ? "No tasks match your search" : statusView === "completed" ? "No completed tasks yet" : statusView === "active" && totalTasks > 0 ? "No active tasks" : "No tasks yet"}</p>
-          {statusView !== "completed" && <Button className="mt-4 min-h-11" onClick={() => setOpen(true)}>{totalTasks === 0 ? "Add your first task" : "Add task"}</Button>}
-        </div>
+      {list.isLoading ? <CardSkeleton rows={5} /> : list.isError ? (
+        <p className="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive" role="alert">Could not load tasks.</p>
       ) : (
-        <section className="overflow-hidden rounded-2xl border bg-white p-3 shadow-sm"><TaskTable items={tasks} onToggle={(t) => patch.mutate({ id: t.id, body: { status: t.status === "done" ? "todo" : "done" } })} onView={setDetail} onEdit={(t) => { setEditing(t); setOpen(true); }} onDelete={setPendingDelete} /></section>
+        <>
+          <Group title="Overdue" tone="red" tasks={groups.overdue} />
+          <Group title="Due this week" tone="amber" tasks={groups.week} />
+          <Group title="Later" tasks={groups.later} />
+          <Group title="No date" tasks={groups.undated} />
+          <section>
+            <button type="button" onClick={() => setShowDone((v) => !v)} className="text-sm font-semibold text-muted-foreground underline-offset-2 hover:underline" aria-expanded={showDone}>
+              {showDone ? "Hide" : "Show"} completed ({groups.done.length})
+            </button>
+            {showDone && <ul className="mt-2 flex flex-col gap-2">{groups.done.map((t) => <TaskRow key={t.id} task={t} />)}</ul>}
+          </section>
+        </>
       )}
-
-      <TaskForm key={editing?.id ?? "new"} open={open} onOpenChange={setOpen} initial={editing ?? undefined} />
-      <Dialog open={Boolean(detail)} onOpenChange={(open) => !open && setDetail(null)}><DialogContent><DialogHeader><DialogTitle>{detail?.title}</DialogTitle></DialogHeader>{detail && <div className="flex flex-col gap-3 text-sm"><p><span className="text-muted-foreground">Status:</span> {detail.status === "done" ? "Completed" : "Pending"}</p><p><span className="text-muted-foreground">Due:</span> {formatDate(detail.dueDate)}</p>{detail.goalLabel && <p><span className="text-muted-foreground">Goal:</span> {detail.goalLabel}</p>}<p className="whitespace-pre-wrap"><span className="text-muted-foreground">Notes:</span> {detail.notes || "No notes"}</p></div>}</DialogContent></Dialog>
-      <ConfirmDialog open={Boolean(pendingDelete)} title="Delete task?" body={pendingDelete ? `“${pendingDelete.title}” will be permanently removed.` : ""} pending={del.isPending} onCancel={() => setPendingDelete(null)} onConfirm={() => pendingDelete && del.mutate(pendingDelete.id)} />
     </div>
   );
 }
 
-function TaskTable({ items, overdue, onToggle, onView, onEdit, onDelete }: { items: Task[]; overdue?: boolean; onToggle: (task: Task) => void; onView: (task: Task) => void; onEdit: (task: Task) => void; onDelete: (task: Task) => void }) {
+function Group({ title, tasks, tone }: { title: string; tasks: Task[]; tone?: "red" | "amber" }) {
+  if (!tasks.length) return null;
   return (
-    <div className="overflow-x-auto"><table className="w-full min-w-[820px] text-sm"><thead className="border-b text-left text-xs uppercase tracking-wide text-muted-foreground"><tr><th className="w-12 px-2 py-2">Done</th><th className="px-2 py-2">Task</th><th className="px-2 py-2">Goal / phase</th><th className="px-2 py-2">Due / completed</th><th className="px-2 py-2">Status</th><th className="px-2 py-2">Notes</th><th className="w-32 px-2 py-2 text-right">Actions</th></tr></thead><tbody>{items.map((task) => <tr key={task.id} className={`border-b last:border-0 ${task.status === "done" ? "bg-emerald-50/80 text-emerald-950" : "hover:bg-zinc-50"}`}><td className="px-2 py-2"><Checkbox checked={task.status === "done"} onCheckedChange={() => onToggle(task)} /></td><td className={`px-2 py-2 font-medium ${task.status === "done" ? "line-through decoration-emerald-600/60" : overdue ? "text-destructive" : ""}`}>{task.status === "done" && <CheckCircle2 className="mr-1 inline size-4 text-emerald-600" />}{task.title}</td><td className="px-2 py-2 text-muted-foreground">{task.goalLabel || "—"}</td><td className="px-2 py-2 text-muted-foreground">{task.status === "done" ? `Completed ${formatDate(task.completedAt || task.dueDate)}` : formatDate(task.dueDate)}</td><td className="px-2 py-2"><span className={`rounded-full px-2 py-1 text-xs ${task.status === "done" ? "bg-emerald-100 text-emerald-700" : overdue ? "bg-red-100 text-red-700" : "bg-zinc-100 text-zinc-700"}`}>{task.status === "done" ? "Completed" : overdue ? "Overdue" : "Pending"}</span></td><td className="max-w-[220px] px-2 py-2 text-muted-foreground"><span className="line-clamp-1" title={task.notes || undefined}>{task.notes || "—"}</span></td><td className="px-2 py-1"><div className="flex justify-end gap-1"><Button variant="ghost" size="icon" title="View task" aria-label="View task" onClick={() => onView(task)}><Eye className="size-4" /></Button><Button variant="ghost" size="icon" title="Edit task" aria-label="Edit task" onClick={() => onEdit(task)}><Pencil className="size-4" /></Button><Button variant="ghost" size="icon" title="Delete task" aria-label="Delete task" onClick={() => onDelete(task)}><Trash2 className="size-4" /></Button></div></td></tr>)}</tbody></table></div>
+    <section>
+      <h2 className={cn("mb-2 text-sm font-semibold", tone === "red" ? "text-red-700" : tone === "amber" ? "text-amber-800" : "text-muted-foreground")}>{title} · {tasks.length}</h2>
+      <ul className="flex flex-col gap-2">{tasks.map((t) => <TaskRow key={t.id} task={t} overdue={tone === "red"} />)}</ul>
+    </section>
+  );
+}
+
+function TaskRow({ task, overdue }: { task: Task; overdue?: boolean }) {
+  const done = task.status === "done";
+  return (
+    <li className={cn("flex items-start gap-3 rounded-2xl border bg-white p-3 shadow-sm", overdue && "border-red-200", done && "bg-emerald-50/60 shadow-none")}>
+      {done ? <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-600" aria-label="Done" /> : <Circle className={cn("mt-0.5 size-5 shrink-0", overdue ? "text-red-500" : "text-stone-300")} aria-label="Open" />}
+      <div className="min-w-0 flex-1">
+        <p className={cn("font-medium", done && "text-muted-foreground line-through decoration-emerald-600/50")}>{task.title}</p>
+        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          {done ? <span>Completed {formatDate(task.completedAt ?? task.dueDate)}</span> : <span className={cn(overdue && "font-medium text-red-700")}>{task.dueDate ? `Due ${formatDate(task.dueDate)}` : "No due date"}</span>}
+          {task.goalLabel && <span className="rounded-full bg-secondary px-2 py-0.5">{task.goalLabel}</span>}
+          {PRIORITY[task.priority] && <span className={cn("rounded-full px-2 py-0.5 font-medium capitalize", PRIORITY[task.priority])}>{task.priority}</span>}
+        </p>
+        {task.notes && <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{task.notes}</p>}
+      </div>
+    </li>
   );
 }

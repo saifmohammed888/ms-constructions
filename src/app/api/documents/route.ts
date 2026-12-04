@@ -1,9 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
-import { desc, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
+import { DOCUMENT_FILTERS,DUPLICATE,HAS_PREVIEW,LINK_COUNT,documentWhere,type DocumentFilter } from "@/lib/document-queries";
 import { documents } from "@/lib/schema";
-import { jsonError } from "@/lib/http";
-import { DOCUMENT_FILTERS, DUPLICATE, HAS_PREVIEW, LINK_COUNT, documentWhere, type DocumentFilter } from "@/lib/document-queries";
+import { desc,sql } from "drizzle-orm";
+import { NextRequest,NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 
@@ -40,8 +39,4 @@ export async function GET(req: NextRequest) {
   const [{ total }] = await db.select({ total: sql<number>`count(*)::int` }).from(documents).where(where);
   const rows = await db.select(columns).from(documents).where(where).orderBy(desc(documents.uploadedAt), desc(documents.id)).limit(limit).offset(offset);
   return NextResponse.json({ items: shape(rows), total: Number(total), offset, limit }, { headers: { "Cache-Control": "no-store" } });
-}
-
-export async function POST() {
-  return jsonError("Use /api/documents/upload", 405);
 }

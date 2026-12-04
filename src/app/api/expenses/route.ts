@@ -1,9 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
-import { and, desc, eq, gte, lte, or } from "drizzle-orm";
 import { getDb } from "@/lib/db";
-import { documents, expenseDocuments, expenses } from "@/lib/schema";
-import { expenseSchema } from "@/lib/zod-schemas";
-import { jsonError } from "@/lib/http";
+import { documents,expenseDocuments,expenses } from "@/lib/schema";
+import { and,desc,eq,gte,lte,or } from "drizzle-orm";
+import { NextRequest,NextResponse } from "next/server";
 
 export async function GET(req: NextRequest) {
   const db = await getDb();
@@ -54,27 +52,4 @@ export async function GET(req: NextRequest) {
   }));
   const total = items.reduce((sum, item) => sum + Number(item.amount), 0);
   return NextResponse.json({ items, total });
-}
-
-export async function POST(req: NextRequest) {
-  const parsed = expenseSchema.safeParse(await req.json());
-  if (!parsed.success) return jsonError("Amount and category are required");
-  const db = await getDb();
-  const [row] = await db
-    .insert(expenses)
-    .values({
-      amount: String(parsed.data.amount),
-      category: parsed.data.category,
-      date: parsed.data.date,
-      contactId: parsed.data.contactId || null,
-      paymentMode: parsed.data.paymentMode || null,
-      paymentStatus: parsed.data.paymentStatus ?? "paid",
-      dueDate: parsed.data.dueDate || null,
-      notes: parsed.data.notes || null,
-      receiptDocId: parsed.data.receiptDocId || parsed.data.receiptDocIds?.[0] || null,
-    })
-    .returning();
-  const ids = parsed.data.receiptDocIds?.length ? parsed.data.receiptDocIds : parsed.data.receiptDocId ? [parsed.data.receiptDocId] : [];
-  if (ids.length) await db.insert(expenseDocuments).values(ids.map((documentId) => ({ expenseId: row.id, documentId }))).onConflictDoNothing();
-  return NextResponse.json(row);
 }

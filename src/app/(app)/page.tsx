@@ -3,14 +3,13 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowRight, CheckCircle2, Copy, Download, Plus } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { AlertTriangle, ArrowRight, CheckCircle2, Copy, Download } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import { BudgetBar, CategoryDonut, MonthlyBurn } from "@/components/charts/charts";
-import { TaskForm } from "@/components/task-form";
+import { ClaudeHint } from "@/components/claude-hint";
 import { formatDate, formatInr } from "@/lib/format";
 import { EXPENSE_CATEGORY_LABELS, type ExpenseCategory } from "@/lib/constants";
 import { PageLoader } from "@/components/ui/spinner";
@@ -56,8 +55,6 @@ function dueLabel(days: number | null, date: string | null) {
 
 export default function DashboardPage() {
   const router = useRouter();
-  const qc = useQueryClient();
-  const [taskOpen, setTaskOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const dash = useQuery({
     queryKey: ["dashboard"],
@@ -66,20 +63,6 @@ export default function DashboardPage() {
       const res = await fetch("/api/dashboard", { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) });
       if (!res.ok) throw new Error("Could not load dashboard");
       return res.json() as Promise<Dash>;
-    },
-  });
-
-  const toggleTask = useMutation({
-    mutationFn: async (t: { id: string; status: string }) => {
-      await fetch(`/api/tasks/${t.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: t.status === "done" ? "todo" : "done" }),
-      });
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
-      qc.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
 
@@ -126,11 +109,10 @@ export default function DashboardPage() {
             <Copy className="size-4" /> <span className="hidden sm:inline">{exporting ? "Copying…" : "Copy data"}</span>
           </Button>
           <a href="/api/export/excel" className="inline-flex min-h-11 items-center gap-2 rounded-xl border px-3 text-sm font-medium"><Download className="size-4" /> <span className="hidden sm:inline">Excel</span></a>
-          <Button variant="outline" className="min-h-11 rounded-xl" onClick={() => setTaskOpen(true)} aria-label="Add task">
-            <Plus className="size-4" /> <span className="hidden sm:inline">Task</span>
-          </Button>
         </div>
       </div>
+
+      <ClaudeHint example="Log today's work: sump curing day 3, 4 workers, and attach today's site photos" />
 
       {/* 1. What needs action today */}
       <Card className="rounded-2xl border-black/5 shadow-sm">
@@ -260,13 +242,13 @@ export default function DashboardPage() {
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
           {d.tasks.focus.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Nothing overdue or due this week. <button className="underline" onClick={() => setTaskOpen(true)}>Add a task</button></p>
+            <p className="text-sm text-muted-foreground">Nothing overdue or due this week.</p>
           ) : d.tasks.focus.map((t) => (
-            <label key={t.id} className="flex min-h-11 items-center gap-3 rounded-lg border px-3">
-              <Checkbox checked={t.status === "done"} onCheckedChange={() => toggleTask.mutate(t)} />
+            <div key={t.id} className="flex min-h-11 items-center gap-3 rounded-lg border px-3">
+              <span className={`size-2.5 shrink-0 rounded-full ${t.overdue ? "bg-red-500" : "bg-amber-400"}`} aria-hidden="true" />
               <span className="flex-1 text-sm">{t.title}{(t.priority === "urgent" || t.priority === "high") && <span className="ml-2 text-xs font-medium text-red-700 uppercase">{t.priority}</span>}</span>
               <span className={`text-xs ${t.overdue ? "font-medium text-red-700" : "text-muted-foreground"}`}>{t.dueDate ? formatDate(t.dueDate) : "No date"}</span>
-            </label>
+            </div>
           ))}
         </CardContent>
       </Card>
@@ -292,7 +274,7 @@ export default function DashboardPage() {
           </CardHeader>
           <CardContent className="flex flex-col gap-2">
             {d.recent.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No expenses yet. <Link className="underline" href="/expenses">Add your first expense</Link></p>
+              <p className="text-sm text-muted-foreground">No expenses yet.</p>
             ) : d.recent.map((e) => (
               <div key={e.id} className="flex min-h-11 items-center justify-between gap-2 rounded-lg border px-3 text-sm">
                 <span className="min-w-0 truncate">{cat(e.category)}{e.contactName ? <span className="text-muted-foreground"> · {e.contactName}</span> : null}</span>
@@ -304,7 +286,6 @@ export default function DashboardPage() {
         </Card>
       </div>
 
-      <TaskForm open={taskOpen} onOpenChange={setTaskOpen} />
     </div>
   );
 }

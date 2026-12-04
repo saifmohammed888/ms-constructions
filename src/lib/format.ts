@@ -73,3 +73,10 @@ export function lastNMonths(n: number) {
   }
   return keys;
 }
+
+/** Shift an ISO calendar date by whole days, independent of the server's time zone. */
+export function addDays(isoDate: string, days: number) {
+  const day = new Date(`${isoDate}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + days);
+  return day.toISOString().slice(0, 10);
+}
