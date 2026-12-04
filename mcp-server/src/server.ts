@@ -4,6 +4,8 @@ import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { pool, query } from "./db.js";
 import { ALLOWED_MIME_TYPES, DOCUMENT_CATEGORIES, attachDriveFile, decodeBase64, downloadFile, saveFile, validateImportUrl } from "./files.js";
+import { linkDocuments, searchDocuments, suggestDocuments } from "./documents.js";
+import { createUploadLink, handleUploadRequest } from "./upload-link.js";
 
 const PORT = Number(process.env.PORT || 3000);
 const API_KEY = process.env.MCP_API_KEY;
@@ -204,6 +206,64 @@ function createAppMcpServer() {
     catch (error) { return failure(error); }
   });
 
+  mcp.registerTool("file_upload_request", {
+    title: "Get a phone upload link",
+    description: "Creates a signed link the owner opens on their phone to upload photos or PDFs (10 MB each) straight to Google Drive and the app's Documents, optionally attached to one expense or work log. Use this instead of file_upload for real photos: no file data passes through chat. The link works for several files until it expires.",
+    inputSchema: z.object({
+      category: z.enum(DOCUMENT_CATEGORIES).default("photos"),
+      tags: z.array(z.string().min(1).max(80)).max(20).default([]),
+      expenseId: uuid.optional(),
+      workLogId: uuid.optional(),
+      minutes: z.number().int().min(5).max(120).default(30),
+    }),
+    annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, async (input) => {
+    try { return result(await createUploadLink(input)); }
+    catch (error) { return failure(error); }
+  });
+
+  mcp.registerTool("document_search", {
+    title: "Find documents",
+    description: "Lists Documents files (photos, receipts, statements, drawings) by name or tag text, category, upload date range (India time) or only files not linked to any expense or work log. Returns ids for document_link.",
+    inputSchema: z.object({
+      query: z.string().max(120).optional(),
+      category: z.enum(DOCUMENT_CATEGORIES).optional(),
+      from: isoDate.optional(),
+      to: isoDate.optional(),
+      unlinkedOnly: z.boolean().default(false),
+      limit: z.number().int().min(1).max(200).default(50),
+    }),
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, async (input) => {
+    try { return result(await searchDocuments(input)); }
+    catch (error) { return failure(error); }
+  });
+
+  mcp.registerTool("document_suggest", {
+    title: "Suggest files for a record",
+    description: "For one work log or one expense, ranks existing Documents files that probably belong to it, using the date in file names, the upload day, the category and words from its notes. Read only: show the suggestions to the owner, then call document_link.",
+    inputSchema: z.object({ workLogId: uuid.optional(), expenseId: uuid.optional(), limit: z.number().int().min(1).max(30).default(10) }),
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, async (input) => {
+    try { return result(await suggestDocuments(input)); }
+    catch (error) { return failure(error); }
+  });
+
+  mcp.registerTool("document_link", {
+    title: "Link or unlink files",
+    description: "Links existing Documents files to exactly one expense or one work log, or removes those links. Files are never copied, moved or deleted, and one file can be linked to several records.",
+    inputSchema: z.object({
+      action: z.enum(["link", "unlink"]).default("link"),
+      documentIds: z.array(uuid).min(1).max(50),
+      expenseId: uuid.optional(),
+      workLogId: uuid.optional(),
+    }),
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, async (input) => {
+    try { return result(await linkDocuments(input)); }
+    catch (error) { return failure(error); }
+  });
+
   return mcp;
 }
 
@@ -266,7 +326,11 @@ async function sendWebResponse(response: Response, res: ServerResponse) {
 const http = createServer(async (req, res) => {
   try {
     if (req.url === "/health") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ ok: true })); }
-    if (req.url?.split("?")[0] !== "/mcp") { res.writeHead(404); return res.end("Not found"); }
+    const path = req.url?.split("?")[0] ?? "";
+    // Phone upload page: the signed token in the path is the only credential it accepts.
+    const upload = /^\/upload\/([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.exec(path);
+    if (upload) return await handleUploadRequest(req, res, upload[1], toWebRequest);
+    if (path !== "/mcp") { res.writeHead(404); return res.end("Not found"); }
     if (!authorized(req)) { res.writeHead(401, { "content-type": "application/json", "www-authenticate": "Bearer" }); return res.end(JSON.stringify({ error: "Unauthorized" })); }
     await sendWebResponse(await mcpHandler.fetch(await toWebRequest(req)), res);
   } catch (error) {

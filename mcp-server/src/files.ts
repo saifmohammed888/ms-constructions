@@ -73,7 +73,7 @@ async function categoryFolder(drive: ReturnType<typeof google.drive>, rootId: st
   return created.data.id;
 }
 
-async function validateAttachment(expenseId?: string, workLogId?: string) {
+export async function validateAttachment(expenseId?: string, workLogId?: string) {
   if (expenseId && workLogId) throw new Error("Attach the file to either one expense or one work log, not both");
   if (expenseId) {
     const found = await query("SELECT id FROM expenses WHERE id=$1", [expenseId]);

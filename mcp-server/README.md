@@ -10,6 +10,10 @@ Standalone TypeScript/Node MCP server for the MS Constructions database. It expo
 - `work_logs_read`, `work_log_create`, `work_log_update`
 - `file_upload` — one base64 file, maximum 10 MB
 - `file_import_url` — one file from an allow-listed HTTPS hostname, maximum 10 MB
+- `file_upload_request` — a signed phone link (5–120 minutes) to upload photos or PDFs straight to Drive and Documents, optionally attached to one expense or work log; no file data passes through chat
+- `document_search` — find Documents files by text, category, upload dates (India time) or unlinked state
+- `document_suggest` — rank files that probably belong to one work log or expense (read only)
+- `document_link` — link or unlink existing files on one expense or work log; files are never copied or deleted
 - `file_attach_drive` — copy one existing Google Drive file (by id) into the app folder, optionally renamed, and attach it to one expense or work log. Requires the app's Google connection to include `drive.readonly`: after deploying, reconnect Google in the app once.
 
 ## Mutation safety
@@ -41,6 +45,7 @@ Create a Blueprint from the repository's `mcp-server/render.yaml`, or create a N
 - Start: `npm start`
 - Health path: `/health`
 - Environment: `DATABASE_URL`, `MCP_API_KEY`, `ENCRYPTION_KEY`, `GOOGLE_CLIENT_ID`, and `GOOGLE_CLIENT_SECRET`
+- Upload links: use `PUBLIC_URL` (Render sets `RENDER_EXTERNAL_URL` automatically). Links are signed with a key derived from `MCP_API_KEY`, so rotating that key invalidates open links.
 - Optional URL imports: set `MCP_IMPORT_HOSTS` to a comma-separated hostname allowlist
 
 Use the same production Postgres URL as the app. Prefer a dedicated database role limited to the tables and operations this MCP needs.
