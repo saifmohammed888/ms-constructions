@@ -6,7 +6,7 @@ import { google } from "googleapis";
 import { pool, query } from "./db.js";
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
-export const DOCUMENT_CATEGORIES = ["legal", "drawings", "approvals", "receipts", "photos", "contracts", "bank", "identity", "misc"] as const;
+export const DOCUMENT_CATEGORIES = ["legal", "drawings", "approvals", "receipts", "photos", "contracts", "statements", "bank", "identity", "misc"] as const;
 export const ALLOWED_MIME_TYPES = [
   "image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif", "image/avif",
   "application/pdf",
@@ -202,4 +202,35 @@ export async function downloadFile(url: URL) {
   const buffer = Buffer.from(await response.arrayBuffer());
   if (!buffer.length || buffer.length > MAX_FILE_BYTES) throw new Error("File must be between 1 byte and 10 MB");
   return { buffer, mimeType: rawType as AllowedMime };
+}
+
+type DocumentPatch = { id: string; name?: string; category?: Category; tags?: string[] };
+
+/**
+ * Renames, recategorises or retags one document. Name and category changes are
+ * mirrored in Google Drive (rename, and move to the category folder) so the app
+ * and Drive stay in step. Nothing is deleted.
+ */
+export async function updateDocument(patch: DocumentPatch) {
+  const current = (await query<{ id: string; name: string; category: Category; drive_file_id: string }>(
+    "SELECT id, name, category, drive_file_id FROM documents WHERE id=$1", [patch.id])).rows[0];
+  if (!current) throw new Error("Document not found");
+  const name = patch.name !== undefined ? cleanName(patch.name) : undefined;
+  const moving = patch.category !== undefined && patch.category !== current.category;
+  if ((name && name !== current.name) || moving) {
+    const { drive, rootId } = await driveContext();
+    const requestBody = name && name !== current.name ? { name } : undefined;
+    if (moving) {
+      const from = await categoryFolder(drive, rootId, current.category);
+      const to = await categoryFolder(drive, rootId, patch.category!);
+      await drive.files.update({ fileId: current.drive_file_id, requestBody, addParents: to, removeParents: from, fields: "id", supportsAllDrives: true });
+    } else {
+      await drive.files.update({ fileId: current.drive_file_id, requestBody, fields: "id", supportsAllDrives: true });
+    }
+  }
+  const { rows } = await query(
+    `UPDATE documents SET name = COALESCE($2, name), category = COALESCE($3, category), tags = COALESCE($4, tags) WHERE id = $1
+     RETURNING id, name, category, tags, mime_type AS "mimeType", web_view_link AS "webViewLink", uploaded_at AS "uploadedAt"`,
+    [patch.id, name ?? null, patch.category ?? null, patch.tags ? [...new Set(patch.tags)] : null]);
+  return rows[0];
 }

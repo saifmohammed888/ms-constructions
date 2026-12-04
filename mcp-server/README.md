@@ -14,6 +14,10 @@ Standalone TypeScript/Node MCP server for the MS Constructions database. It expo
 - `document_search` — find Documents files by text, category, upload dates (India time) or unlinked state
 - `document_suggest` — rank files that probably belong to one work log or expense (read only)
 - `document_link` — link or unlink existing files on one expense or work log; files are never copied or deleted
+- `document_update` — rename, recategorise or retag one file; renames and moves are applied in Google Drive too
+- `contacts_read`, `contact_create`, `contact_update`
+- `trackers_read`, `tracker_create`, `tracker_update` — decisions, learnings, savings and quotations; updates merge data fields
+- `settings_update` — project name, total budget and category budgets (merged); secrets are never read or written
 - `file_attach_drive` — copy one existing Google Drive file (by id) into the app folder, optionally renamed, and attach it to one expense or work log. Requires the app's Google connection to include `drive.readonly`: after deploying, reconnect Google in the app once.
 
 ## Mutation safety
