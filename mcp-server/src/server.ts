@@ -3,7 +3,8 @@ import { timingSafeEqual } from "node:crypto";
 import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { pool, query } from "./db.js";
-import { ALLOWED_MIME_TYPES, DOCUMENT_CATEGORIES, attachDriveFile, decodeBase64, downloadFile, saveFile, validateImportUrl } from "./files.js";
+import { ALLOWED_MIME_TYPES, DOCUMENT_CATEGORIES, attachDriveFile, decodeBase64, downloadFile, saveFile, updateDocument, validateImportUrl } from "./files.js";
+import { createContact, createTracker, readContacts, readTrackers, updateContact, updateSettings, updateTracker } from "./records.js";
 import { linkDocuments, searchDocuments, suggestDocuments } from "./documents.js";
 import { createUploadLink, handleUploadRequest } from "./upload-link.js";
 
@@ -263,6 +264,64 @@ function createAppMcpServer() {
     try { return result(await linkDocuments(input)); }
     catch (error) { return failure(error); }
   });
+
+  const contactRoles = z.enum(["architect", "contractor", "labour", "vendor", "govt", "other"]);
+  const contactInput = z.object({
+    name: z.string().trim().min(1).max(120),
+    role: contactRoles,
+    company: z.string().max(120).nullable().optional(),
+    phone: z.string().max(30).nullable().optional(),
+    altPhone: z.string().max(30).nullable().optional(),
+    email: z.string().email().nullable().optional(),
+    notes: z.string().max(2_000).nullable().optional(),
+    tags: z.array(z.string().min(1).max(40)).max(30).optional(),
+  });
+  const wrap = <T>(work: () => Promise<T>) => work().then(result, failure);
+
+  mcp.registerTool("contacts_read", {
+    title: "Read contacts", description: "Lists contacts (architect, contractor, labour, vendors, government) by id, role or text in name, company, phone or tags.",
+    inputSchema: z.object({ id: uuid.optional(), role: contactRoles.optional(), query: z.string().max(80).optional(), limit: z.number().int().min(1).max(500).default(100) }),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }, (input) => wrap(() => readContacts(input)));
+  mcp.registerTool("contact_create", { title: "Create contact", description: "Adds one person or company to the contact list.", inputSchema: contactInput, annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: false } }, (input) => wrap(() => createContact(input)));
+  mcp.registerTool("contact_update", { title: "Update contact", description: "Updates only the supplied fields on one contact.", inputSchema: contactInput.partial().extend({ id: uuid }), annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false } }, ({ id, ...patch }) => wrap(() => updateContact(id, patch)));
+
+  const trackerKinds = z.enum(["decisions", "learnings", "savings", "quotations"]);
+  const trackerData = z.record(z.string().max(60), z.union([z.string().max(5_000), z.number(), z.null()]));
+  mcp.registerTool("trackers_read", {
+    title: "Read tracker entries", description: "Lists entries of one tracker: decisions (wrong spending), learnings, savings or quotations.",
+    inputSchema: z.object({ tracker: trackerKinds, query: z.string().max(80).optional(), limit: z.number().int().min(1).max(200).default(100) }),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }, (input) => wrap(() => readTrackers(input)));
+  mcp.registerTool("tracker_create", {
+    title: "Add tracker entry",
+    description: "Adds one entry to a tracker. Data keys by tracker: decisions {where, amount, reason, lesson}; savings {description, estimated, actual, totalSavings}; learnings {title, area, description}; quotations {category, vendor, finalQuotation, quoteBasis, unit, taxTerms, transportTerms, status (Pending, Selected or Rejected)}.",
+    inputSchema: z.object({ tracker: trackerKinds, title: z.string().trim().min(1).max(300), data: trackerData.default({}) }),
+    annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, (input) => wrap(() => createTracker(input)));
+  mcp.registerTool("tracker_update", {
+    title: "Update tracker entry", description: "Changes the title and/or merges the given data fields into one tracker entry. Fields not mentioned are kept.",
+    inputSchema: z.object({ id: uuid, title: z.string().trim().min(1).max(300).optional(), data: trackerData.optional() }),
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, (input) => wrap(() => updateTracker(input)));
+
+  mcp.registerTool("settings_update", {
+    title: "Update project and budgets",
+    description: "Sets the project name, the total budget (null clears it) and/or category budgets in rupees. Category budgets are merged: categories not mentioned keep their value. Paid expenses are what count against the budget.",
+    inputSchema: z.object({
+      projectName: z.string().trim().min(1).max(120).optional(),
+      budgetTotal: z.number().nonnegative().max(9_999_999_999).nullable().optional(),
+      budgetByCategory: z.record(expenseCategories, z.number().nonnegative().max(9_999_999_999)).optional(),
+    }),
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, (input) => wrap(() => updateSettings(input)));
+
+  mcp.registerTool("document_update", {
+    title: "Rename or recategorise a document",
+    description: "Renames, moves to another category, or retags one Documents file. Renames and category moves are applied to the Google Drive file too. Nothing is deleted.",
+    inputSchema: z.object({ id: uuid, name: z.string().min(1).max(180).optional(), category: z.enum(DOCUMENT_CATEGORIES).optional(), tags: z.array(z.string().min(1).max(40)).max(50).optional() }),
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  }, (input) => wrap(() => updateDocument(input)));
 
   return mcp;
 }
